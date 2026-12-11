@@ -12,7 +12,7 @@ from mcp.server.fastmcp import FastMCP
 
 API_BASE = os.environ.get("REGINTEL_API_BASE", "https://api.regintelapi.com")
 API_KEY = os.environ.get("REGINTEL_API_KEY", "")
-USER_AGENT = "regintel-mcp/0.6.1"
+USER_AGENT = "regintel-mcp/0.7.0"
 TIMEOUT_SECONDS = 30.0
 
 mcp = FastMCP("regintel")
@@ -523,6 +523,209 @@ async def get_aasb_s2_obligations(
         "/v1/aasb-s2/obligations",
         params=params,
         demo_response=DEMO_GET_AASB_S2_OBLIGATIONS,
+    )
+
+
+# MiCA tools — added 2026-12-11 for RegIntel MiCA Phase 1 launch.
+# These wrap the /v1/mica/* endpoints on the RegIntel REST API.
+
+
+@mcp.tool()
+async def list_mica_entity_types(category: str | None = None) -> str:
+    """List every MiCA entity type that RegIntel tracks (13 rows in Phase 1).
+
+    MiCA (Regulation (EU) 2023/1114) regulates three classes of regulated entities:
+    - CASP: Crypto-Asset Service Providers (10 service subcategories under Art 3(1))
+    - ART: Asset-Referenced Token issuers (Titles III)
+    - EMT: E-Money Token issuers (Title IV)
+    Plus 1 OTHER_CRYPTO_ISSUER catch-all for Title II utility-token offerings.
+
+    Pass category="CASP" (or ART, EMT, OTHER_CRYPTO) to filter. The returned codes
+    (e.g. CASP_CUSTODY, ART_ISSUER, EMT_ISSUER) are the canonical values the
+    resolve_mica_obligations tool expects as its entity_type input.
+
+    Uses 1 API credit.
+    """
+    return await _request(
+        "/v1/mica/entity-types",
+        params={"category": category},
+        demo_response={
+            "data": [
+                {"code": "CASP_CUSTODY", "display_name": "CASP providing custody and administration of crypto-assets on behalf of clients", "category": "CASP", "primary_regulation_article": "Art 3(1)(17)"},
+                {"code": "ART_ISSUER", "display_name": "Asset-Referenced Token issuer", "category": "ART", "primary_regulation_article": "Art 15"},
+                {"code": "EMT_ISSUER", "display_name": "E-Money Token issuer", "category": "EMT", "primary_regulation_article": "Art 48"},
+            ],
+            "total": 13,
+            "meta": {"demo_mode": True, "demo_notice": "Sample data; set REGINTEL_API_KEY for live rows."},
+        },
+    )
+
+
+@mcp.tool()
+async def get_mica_entity_type(code: str) -> str:
+    """Get one MiCA entity type by its canonical code.
+
+    Example codes: CASP_CUSTODY, CASP_EXECUTION, CASP_PORTFOLIO, CASP_TRADING_PLATFORM,
+    CASP_RECEPTION, CASP_TRANSFER, CASP_EXCHANGE_FUNDS, CASP_EXCHANGE_CRYPTO,
+    CASP_PLACEMENT, CASP_ADVICE, ART_ISSUER, EMT_ISSUER, OTHER_CRYPTO_ISSUER.
+
+    Returns display name, primary MiCA article, significance thresholds (for ART/EMT),
+    and whether authorization requires a home-state license.
+
+    Uses 1 API credit.
+    """
+    return await _request(
+        f"/v1/mica/entity-types/{code}",
+        demo_response={
+            "code": "CASP_CUSTODY",
+            "display_name": "CASP providing custody and administration of crypto-assets on behalf of clients",
+            "category": "CASP",
+            "primary_regulation_article": "Art 3(1)(17)",
+            "authorization_home_state_required": True,
+            "significance_thresholds": {},
+            "meta": {"demo_mode": True, "demo_notice": "Sample data; set REGINTEL_API_KEY for live rows."},
+        },
+    )
+
+
+@mcp.tool()
+async def list_mica_requirements(
+    pillar: str | None = None,
+    entity_type: str | None = None,
+) -> str:
+    """List MiCA obligations. 29 obligations in Phase 1 across four pillars:
+
+    - AUTHORIZATION (5): authorization application, own funds, governance, fit & proper, BCP/ICT
+    - CONDUCT (10): complaints, conflicts, custody, execution, suitability, portfolio, transfer,
+      outsourcing, trading platform rules, reception & transmission
+    - MARKET_INTEGRITY (5): insider dealing / unlawful disclosure / market manipulation prohibitions,
+      inside-info disclosure, and CASP market-abuse prevention & STOR
+    - CONSUMER (9): three white-paper regimes (other/ART/EMT), marketing, withdrawal, EMT redemption,
+      costs transparency, ART-issuer complaints, ART reserve of assets
+
+    Each obligation carries Level 2 CDR citations (`rts_references`) with explicit status:
+    `IN_FORCE` (with OJ L publication), `RTS_DRAFT_UNDER_REVIEW` (at Commission), or
+    `N_A_LEVEL_1_SELF_EXECUTING`. Phase 1 pins 19 distinct CDR instruments.
+
+    Pass pillar="CONDUCT" to filter by pillar, or entity_type="CASP_CUSTODY" to filter
+    to obligations that bind that entity type (includes all-entity rows with NULL entity_type_id).
+
+    Uses 1 API credit.
+    """
+    return await _request(
+        "/v1/mica/requirements",
+        params={"pillar": pillar, "entity_type": entity_type},
+        demo_response={
+            "data": [
+                {
+                    "category_code": "MICA-COND-CONFLICTS",
+                    "pillar": "CONDUCT",
+                    "short_title": "Conflicts of interest management",
+                    "mica_article_ref": "Art 72",
+                    "rts_references": [
+                        {"instrument": "CDR (EU) 2025/1142", "mandate": "Art 72(5)", "status": "IN_FORCE"},
+                    ],
+                },
+            ],
+            "total": 29,
+            "meta": {"demo_mode": True, "demo_notice": "Sample data; set REGINTEL_API_KEY for live rows."},
+        },
+    )
+
+
+@mcp.tool()
+async def get_mica_requirement(category_code: str) -> str:
+    """Get one MiCA obligation by its category code.
+
+    Example codes:
+    - Pillar A: MICA-AUTH-APPLICATION, MICA-AUTH-OWN-FUNDS, MICA-AUTH-GOVERNANCE,
+      MICA-AUTH-FIT-PROPER, MICA-AUTH-CONTINUITY
+    - Pillar B: MICA-COND-COMPLAINTS, MICA-COND-CONFLICTS, MICA-COND-CUSTODY,
+      MICA-COND-EXECUTION, MICA-COND-SUITABILITY, MICA-COND-PORTFOLIO, MICA-COND-TRANSFER,
+      MICA-COND-OUTSOURCING, MICA-COND-TRADING-PLATFORM, MICA-COND-RECEPTION
+    - Pillar C: MICA-MKT-INSIDE-INFO, MICA-MKT-INSIDER-DEALING, MICA-MKT-UNLAWFUL-DISCLOSURE,
+      MICA-MKT-MANIPULATION, MICA-MKT-PREVENTION
+    - Pillar D: MICA-CONS-WHITE-PAPER-OTHER, MICA-CONS-WHITE-PAPER-ART, MICA-CONS-WHITE-PAPER-EMT,
+      MICA-CONS-MARKETING, MICA-CONS-WITHDRAWAL, MICA-CONS-EMT-REDEMPTION, MICA-CONS-COSTS,
+      MICA-CONS-COMPLAINTS-ART-ISSUERS, MICA-CONS-ART-RESERVE
+
+    Returns the full obligation record including paraphrased text, MiCA article pinpoint,
+    RTS/ITS citations, measurement categories, and source URL.
+
+    Uses 1 API credit.
+    """
+    return await _request(
+        f"/v1/mica/requirements/{category_code}",
+        demo_response={
+            "category_code": "MICA-COND-CONFLICTS",
+            "pillar": "CONDUCT",
+            "short_title": "Conflicts of interest management",
+            "obligation_text": "CASPs must identify, prevent, manage and disclose conflicts of interest...",
+            "mica_article_ref": "Art 72",
+            "rts_references": [
+                {"instrument": "CDR (EU) 2025/1142", "oj_l": "2025/1142", "date": "2025-06-10",
+                 "mandate": "Art 72(5)", "status": "IN_FORCE"},
+            ],
+            "applicable_from": "2024-12-30",
+            "meta": {"demo_mode": True, "demo_notice": "Sample data; set REGINTEL_API_KEY for live rows."},
+        },
+    )
+
+
+@mcp.tool()
+async def resolve_mica_obligations(
+    entity_type: str,
+    member_state: str,
+    as_of: str | None = None,
+) -> str:
+    """Resolve the MiCA obligations that apply to a given entity in a given EU member state at a given date.
+
+    The resolver takes the EU-wide STANDARD baseline from `mica_requirements.applicable_from` and overlays
+    any member-state-specific DEROGATION / EXEMPTION / STRICTER rows that fall inside the point-in-time
+    window. Each obligation is returned with its `status_at_point_in_time`:
+
+    - `APPLIES`: EU rule in force, no state overlay
+    - `DEROGATED`: a national transitional derogation (e.g. Art 143(3)) was active at that date
+    - `STRICTER_OVERLAY`: the member state has layered stricter rules on top of the EU baseline
+    - `EXEMPT`: a national exemption excluded this obligation at that date
+    - `NOT_YET_IN_EFFECT`: the obligation's EU-wide `applicable_from` date is after `as_of`
+
+    Arguments:
+    - entity_type: canonical entity code (e.g. CASP_CUSTODY, ART_ISSUER, EMT_ISSUER).
+      Pass list_mica_entity_types first if you don't know the code.
+    - member_state: EU member-state ISO-2 code (DE, FR, IE, MT, LU, NL, etc.)
+    - as_of: YYYY-MM-DD point-in-time date (default: today). Use historical dates to
+      reproduce past regulatory state during the Art 143(3) transitional window
+      (NL 2024-12-30 to 2025-06-30, IE/DE through 2025, FR/MT/LU through 2026-07-01).
+
+    Example: resolve_mica_obligations("CASP_CUSTODY", "DE", "2025-06-15") returns the
+    17 obligations applicable to a German custody CASP in June 2025; 13 of them show
+    DEROGATED under KMAG § 50, 4 show APPLIES (Title IV, Title VI prohibitions).
+
+    Uses 1 API credit.
+    """
+    return await _request(
+        "/v1/mica/resolve",
+        params={"entity_type": entity_type, "member_state": member_state, "as_of": as_of},
+        demo_response={
+            "entity_type": "CASP_CUSTODY",
+            "member_state": "DE",
+            "as_of": "2025-06-15",
+            "total": 17,
+            "obligations": [
+                {
+                    "requirement": {"category_code": "MICA-AUTH-APPLICATION", "pillar": "AUTHORIZATION"},
+                    "applicability": {
+                        "applicability_type": "DEROGATION",
+                        "effective_from": "2024-12-30",
+                        "effective_until": "2025-12-31",
+                        "source_ref": "MiCA Art 143(3); § 50 Kryptomärkteaufsichtsgesetz (KMAG)",
+                    },
+                    "status_at_point_in_time": "DEROGATED",
+                },
+            ],
+            "meta": {"demo_mode": True, "demo_notice": "Sample data; set REGINTEL_API_KEY for live rows."},
+        },
     )
 
 
